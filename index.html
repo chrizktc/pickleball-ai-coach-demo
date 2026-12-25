@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-HK">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KLINKDOM · 匹克球 AI 即時 1 對 1 虛擬教練 Demo</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#0d9488"/><circle cx="20" cy="20" r="9" fill="#facc15"/><g fill="#0d9488"><circle cx="17" cy="17" r="1.4"/><circle cx="23" cy="17" r="1.4"/><circle cx="17" cy="23" r="1.4"/><circle cx="23" cy="23" r="1.4"/><circle cx="20" cy="20" r="1.4"/></g></svg>
+      </div>
+      <div>
+        <div class="eyebrow">KLINKDOM · SPORTS AI DEMO</div>
+        <h1>匹克球 AI 即時 1 對 1 虛擬教練</h1>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="modelStatus" class="pill loading"><span class="dot"></span><span class="txt">準備中…</span></span>
+      <button id="btnFlipCam" class="btn ghost hidden" title="切換前後鏡頭">🔄 切換鏡頭</button>
+      <button id="btnReport" class="btn ghost" disabled>結束訓練 · 睇報告</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage-col">
+      <div class="stage" id="stage">
+        <video id="video" playsinline muted></video>
+        <canvas id="canvas" width="1280" height="720"></canvas>
+
+        <div class="hud-top">
+          <div id="cueBanner" class="cue-banner idle">
+            <span class="cue-icon">●</span><span class="cue-text">等待開始</span>
+          </div>
+        </div>
+        <div class="hud-chips">
+          <span id="drillChip" class="chip">準備姿勢</span>
+          <span id="fpsChip" class="chip mono">-- fps</span>
+        </div>
+        <div id="holdChip" class="hold-chip hidden">
+          <div class="hold-label">保持標準姿勢</div>
+          <div class="hold-val mono"><span id="holdVal">0.0</span><small>秒</small></div>
+        </div>
+        <div id="bigCue" class="big-cue"></div>
+        <div id="shotFlash" class="shot-flash"></div>
+        <div id="metroDot" class="metro-dot"></div>
+
+        <div id="startOverlay" class="start-overlay">
+          <div class="start-card">
+            <div class="eyebrow teal">REAL-TIME AI COACHING</div>
+            <h2>用鏡頭分析你嘅動作，即時俾回饋</h2>
+            <ol class="steps">
+              <li><b>鏡頭擺喺你正前方</b>（好似場邊大電視咁），距離約 2.5–3.5 米</li>
+              <li><b>全身入鏡</b>，包括腳掌；光線充足效果最好</li>
+              <li>喺右邊<b>揀訓練模式</b>同持拍手，可以拎球拍或者空手模擬</li>
+              <li>跟住畫面上方嘅提示同語音調整動作</li>
+            </ol>
+            <div class="start-btns">
+              <button id="btnCamera" class="btn primary lg" disabled>📷 開啟鏡頭開始</button>
+              <button id="btnUpload" class="btn ghost lg" disabled>🎞️ 上載影片分析</button>
+            </div>
+            <p id="startNote" class="note">🔒 所有 AI 分析都喺你部電腦本地運行，影像唔會上傳。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="metrics" id="metrics">
+        <div class="metric" data-k="knee"><div class="m-label">屈膝角度</div><div class="m-val mono">--</div><div class="m-bar"><i></i></div><div class="m-target">目標 ≤ --°</div></div>
+        <div class="metric" data-k="cog"><div class="m-label">重心高度</div><div class="m-val mono">--</div><div class="m-bar"><i></i></div><div class="m-target">100% = 企直</div></div>
+        <div class="metric" data-k="stance"><div class="m-label">站位寬度</div><div class="m-val mono">--</div><div class="m-bar"><i></i></div><div class="m-target">目標 ≥ 1.1× 肩寬</div></div>
+        <div class="metric" data-k="lean"><div class="m-label">上身前傾</div><div class="m-val mono">--</div><div class="m-bar"><i></i></div><div class="m-target">目標 ≤ 40°</div></div>
+        <div class="metric" data-k="paddle"><div class="m-label">持拍手位置</div><div class="m-val">--</div><div class="m-bar"><i></i></div><div class="m-target">胸前・身體前面</div></div>
+        <div class="metric" data-k="speed"><div class="m-label">揮拍速度</div><div class="m-val mono">--</div><div class="m-bar"><i></i></div><div class="m-target">上一拍峰值</div></div>
+      </div>
+    </section>
+
+    <aside class="side">
+      <div class="panel">
+        <div class="panel-title">訓練設定</div>
+        <div class="seg" id="drillSeg">
+          <button data-drill="ready" class="active">準備姿勢</button>
+          <button data-drill="dink">Dink</button>
+          <button data-drill="volley">截擊</button>
+          <button data-drill="reaction">反應</button>
+        </div>
+        <p id="drillDesc" class="desc"></p>
+        <div class="row">
+          <label>持拍手</label>
+          <div class="seg small" id="handSeg">
+            <button data-hand="right" class="active">右手</button>
+            <button data-hand="left">左手</button>
+          </div>
+        </div>
+        <div class="row">
+          <label>AI 模型</label>
+          <div class="seg small" id="modelSeg">
+            <button data-model="full" class="active">高精度</button>
+            <button data-model="lite">輕量</button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="sens">揮拍靈敏度</label>
+          <input type="range" id="sens" min="0.6" max="1.6" step="0.1" value="1" />
+        </div>
+        <div class="toggles">
+          <label class="tg"><input type="checkbox" id="tgVoice" checked /><span>🔊 語音教練</span></label>
+          <label class="tg"><input type="checkbox" id="tgBeep" checked /><span>🎵 提示音</span></label>
+          <label class="tg"><input type="checkbox" id="tgMirror" checked /><span>🪞 鏡像</span></label>
+          <label class="tg"><input type="checkbox" id="tgMetro" /><span>⏱️ AI 節拍器</span></label>
+        </div>
+        <div class="row" id="bpmRow">
+          <label for="bpm">節拍 <span id="bpmVal" class="mono">40</span> BPM</label>
+          <input type="range" id="bpm" min="20" max="80" step="2" value="40" />
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">即時表現</div>
+        <div class="score-wrap">
+          <div class="ring" id="ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" class="ring-bg"/><circle cx="60" cy="60" r="52" class="ring-fg" id="ringFg"/></svg><div class="ring-txt"><span id="ringVal" class="mono">0</span><small>%</small><em>姿勢合格率</em></div></div>
+          <div class="kpis">
+            <div class="kpi"><span id="kShots" class="mono">0</span><em id="kShotsLabel">擊球數</em></div>
+            <div class="kpi"><span id="kGood" class="mono">0%</span><em id="kGoodLabel">好球率</em></div>
+            <div class="kpi"><span id="kStreak" class="mono">0</span><em id="kStreakLabel">連續好球</em></div>
+            <div class="kpi"><span id="kExtra" class="mono">--</span><em id="kExtraLabel">節奏穩定度</em></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" id="machinePanel">
+        <div class="panel-title">智能發球機 <span class="tag">模擬閉環聯動</span></div>
+        <div class="machine">
+          <div class="gauge">
+            <div class="gauge-val mono"><span id="mSpeed">100</span>%</div>
+            <div class="gauge-bar"><i id="mBar"></i></div>
+            <div class="gauge-lbl">出球節奏</div>
+          </div>
+          <div class="pattern"><em>出球模式</em><b id="mPattern">定點 · 反手低球</b></div>
+        </div>
+        <ul id="mLog" class="mlog"><li class="muted">連續 3 球同一問題會自動減速補弱；連續 5 球達標會加快難度。</li></ul>
+      </div>
+
+      <div class="panel grow">
+        <div class="panel-title">擊球紀錄</div>
+        <ul id="shotLog" class="shotlog"><li class="muted">開始揮拍後，每一拍嘅 AI 判定會喺呢度出現。</li></ul>
+      </div>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <div id="reportModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="report" id="report"></div>
+  </div>
+
+  <input type="file" id="fileInput" accept="video/*" hidden />
+  <script type="module" src="app.js"></script>
+</body>
+</html>

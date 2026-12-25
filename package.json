@@ -1,0 +1,8 @@
+{
+  "name": "klinkdom-pickleball-ai-coach-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/coach.test.js"
+  }
+}
