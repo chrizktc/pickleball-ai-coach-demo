@@ -1,6 +1,6 @@
 // app.js — KLINKDOM AI 匹克球虛擬教練 Demo：鏡頭 → MediaPipe Pose → Coach → 即時回饋
 import { FilesetResolver, PoseLandmarker } from './vendor/vision_bundle.mjs';
-import { Coach, DRILLS, ISSUES, ADVICE, CHECKS, TH } from './coach.js';
+import { Coach, DRILLS, ISSUES, ADVICE, CHECKS, TH, buildMistakeGuide } from './coach.js';
 
 const $ = (s) => document.querySelector(s);
 const video = $('#video');
@@ -15,6 +15,7 @@ const state = {
   modelKind: isMobile ? 'lite' : 'full',
   modelLoading: false,
   running: false,
+  inReport: false,
   source: null,
   facingMode: 'user',
   wakeLock: null,
@@ -35,7 +36,13 @@ const state = {
   lastUi: 0,
   lastShot: null,
   thumbs: [],
+  frameBuffer: [],
+  lastBufT: 0,
+  capturedMistakes: [],
 };
+
+const bufCanvas = document.createElement('canvas');
+const bufCtx = bufCanvas.getContext('2d');
 
 const CONNECTIONS = [
   [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24],
@@ -200,6 +207,10 @@ function newSession(announce = true) {
   state.trail = [];
   state.lastShot = null;
   state.thumbs = [];
+  state.frameBuffer = [];
+  state.lastBufT = 0;
+  state.capturedMistakes = [];
+  updateRecChip(false);
   $('#shotLog').innerHTML = '<li class="muted">開始揮拍後，每一拍嘅 AI 判定會喺呢度出現。</li>';
   $('#mLog').innerHTML = '<li class="muted">連續 3 球同一問題會自動減速補弱；連續 5 球達標會加快難度。</li>';
   updateMachine(state.coach.machine);
@@ -228,6 +239,7 @@ function updateDrillUi() {
 function loop() {
   if (!state.running) return;
   requestAnimationFrame(loop);
+  if (state.inReport) return;
   if (video.readyState < 2) return;
   resizeCanvas();
   if (video.currentTime === state.lastVideoTime) return;
@@ -263,6 +275,7 @@ function loop() {
   state.last = out;
 
   draw(out);
+  sampleFrameBuffer(now);
   for (const ev of out.events) handleEvent(ev);
   if (now - state.lastUi > 110) { updateUi(out); state.lastUi = now; }
 }
@@ -434,6 +447,9 @@ function handleEvent(ev) {
       updateMachine(state.coach.machine, ev);
       speak(ev.voice, { force: true });
       break;
+    case 'mistake':
+      captureMistakeClip(ev.mistake);
+      break;
     default:
       break;
   }
@@ -491,6 +507,82 @@ function captureThumb(s) {
     c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
     s.thumb = c.toDataURL('image/jpeg', 0.75);
   } catch { /* ignore */ }
+}
+
+function snapCanvasFrame(maxDim = 480, quality = 0.72) {
+  try {
+    const cw = canvas.width || 640, ch = canvas.height || 360;
+    const scale = Math.min(1, maxDim / Math.max(cw, ch));
+    const w = Math.max(160, Math.round(cw * scale));
+    const h = Math.max(120, Math.round(ch * scale));
+    if (bufCanvas.width !== w || bufCanvas.height !== h) {
+      bufCanvas.width = w; bufCanvas.height = h;
+    }
+    bufCtx.drawImage(canvas, 0, 0, w, h);
+    return bufCanvas.toDataURL('image/jpeg', quality);
+  } catch {
+    return null;
+  }
+}
+
+function sampleFrameBuffer(now) {
+  if (now - state.lastBufT < 180) return;
+  state.lastBufT = now;
+  const dataUrl = snapCanvasFrame(480, 0.7);
+  if (!dataUrl) return;
+  state.frameBuffer.push({ t: now, dataUrl });
+  while (state.frameBuffer.length > 14) state.frameBuffer.shift();
+}
+
+function updateRecChip(pop = false) {
+  const el = $('#recChip');
+  if (!el) return;
+  const n = state.capturedMistakes.length;
+  el.classList.toggle('hidden', n === 0);
+  el.textContent = `📸 已記錄 ${n} 個待改善動作`;
+  if (pop && n > 0) {
+    el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+  }
+}
+
+function captureMistakeClip(m) {
+  const now = performance.now();
+  const fresh = snapCanvasFrame(480, 0.78);
+  const clip = state.frameBuffer.slice(-11).map((x) => ({ ...x }));
+  if (fresh) {
+    if (!clip.length || now - clip[clip.length - 1].t > 60) clip.push({ t: now, dataUrl: fresh });
+    else clip[clip.length - 1] = { t: now, dataUrl: fresh };
+  }
+  if (!clip.length) return;
+
+  // 搵最接近錯誤瞬間（擊球峰值或當前幀）作為定格重點幀
+  let keyIdx = clip.length - 1;
+  if (m.kind === 'shot' && m.atMs != null) {
+    let bestDiff = Infinity;
+    clip.forEach((fr, idx) => {
+      const diff = Math.abs(fr.t - m.atMs);
+      if (diff < bestDiff) { bestDiff = diff; keyIdx = idx; }
+    });
+  }
+
+  const item = {
+    ...m,
+    guide: buildMistakeGuide(m),
+    frames: clip.map((x) => x.dataUrl),
+    keyIdx,
+    snapshot: clip[keyIdx].dataUrl,
+  };
+
+  // 最多保留 8 段精彩覆盤，優先保留唔同類型問題
+  const MAX_CLIPS = 8;
+  if (state.capturedMistakes.length >= MAX_CLIPS) {
+    const counts = {};
+    for (const x of state.capturedMistakes) counts[x.key] = (counts[x.key] || 0) + 1;
+    const dropIdx = state.capturedMistakes.findIndex((x) => counts[x.key] > 1);
+    state.capturedMistakes.splice(dropIdx >= 0 ? dropIdx : 0, 1);
+  }
+  state.capturedMistakes.push(item);
+  updateRecChip(true);
 }
 
 // ---------------- UI 更新 ----------------
@@ -659,12 +751,242 @@ function restartMetronome() {
   }, 60000 / state.bpm);
 }
 
-// ---------------- 報告 ----------------
+// ---------------- 報告與 AI 教練動作覆盤 ----------------
+const rv = {
+  idx: 0,
+  frame: 0,
+  playing: true,
+  slow: true,
+  timer: null,
+  walkthrough: false,
+  walkTimer: null,
+  speaking: false,
+};
+
+function stopReviewVoice() {
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  clearTimeout(rv.walkTimer);
+  rv.walkTimer = null;
+  rv.speaking = false;
+  const coachEl = $('#rvCoach');
+  const spBtn = $('#rvSpeakBtn');
+  if (coachEl) coachEl.classList.remove('speaking');
+  if (spBtn) { spBtn.classList.remove('speaking'); spBtn.textContent = '🔊 聽 AI 教練講解'; }
+}
+
+function stopReviewPlayer() {
+  clearInterval(rv.timer);
+  rv.timer = null;
+  rv.walkthrough = false;
+  stopReviewVoice();
+  const wk = $('#rvWalkBtn');
+  if (wk) { wk.classList.remove('active'); wk.textContent = '▶ 自動逐個播放兼語音講解'; }
+}
+
+function closeReport() {
+  stopReviewPlayer();
+  state.inReport = false;
+  $('#reportModal').classList.add('hidden');
+}
+
+function speakReview(text, onDone) {
+  stopReviewVoice();
+  const coachEl = $('#rvCoach');
+  const spBtn = $('#rvSpeakBtn');
+  if (!('speechSynthesis' in window) || !text) {
+    if (onDone) rv.walkTimer = setTimeout(onDone, 4500);
+    return;
+  }
+  rv.speaking = true;
+  if (coachEl) coachEl.classList.add('speaking');
+  if (spBtn) { spBtn.classList.add('speaking'); spBtn.textContent = '⏹ 停止講解'; }
+
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(rv.walkTimer);
+    rv.speaking = false;
+    if (coachEl) coachEl.classList.remove('speaking');
+    if (spBtn) { spBtn.classList.remove('speaking'); spBtn.textContent = '🔊 聽 AI 教練講解'; }
+    if (onDone) onDone();
+  };
+
+  const u = new SpeechSynthesisUtterance(text);
+  if (zhVoice) { u.voice = zhVoice; u.lang = zhVoice.lang; } else u.lang = 'zh-HK';
+  u.rate = 1.05;
+  u.onend = finish;
+  u.onerror = finish;
+  speechSynthesis.speak(u);
+  // 防止部分手機瀏覽器唔觸發 onend
+  rv.walkTimer = setTimeout(finish, Math.max(7000, text.length * 260));
+}
+
+function initReviewPlayer(mistakes) {
+  if (!mistakes.length) return;
+  rv.idx = 0;
+  rv.playing = true;
+  rv.slow = true;
+  rv.walkthrough = false;
+
+  const renderFrame = () => {
+    const m = mistakes[rv.idx];
+    if (!m) return;
+    const img = $('#rvImg');
+    const scrub = $('#rvScrub');
+    const fidx = $('#rvFidx');
+    const modeTag = $('#rvModeTag');
+    if (img) img.src = m.frames[rv.frame] || m.snapshot;
+    if (scrub) { scrub.max = Math.max(0, m.frames.length - 1); scrub.value = rv.frame; }
+    if (fidx) fidx.textContent = `${rv.frame + 1} / ${m.frames.length}`;
+    if (modeTag) {
+      if (!rv.playing && rv.frame === m.keyIdx) modeTag.textContent = '🎯 定格問題瞬間';
+      else modeTag.textContent = rv.playing ? (rv.slow ? '慢動作 0.5× 重播' : '原速 1× 重播') : '已暫停';
+    }
+  };
+
+  const startLoop = () => {
+    clearInterval(rv.timer);
+    if (!rv.playing) { renderFrame(); return; }
+    const m = mistakes[rv.idx];
+    if (!m || m.frames.length <= 1) { renderFrame(); return; }
+    const stepMs = rv.slow ? 340 : 180;
+    rv.timer = setInterval(() => {
+      const cur = mistakes[rv.idx];
+      if (!cur) return;
+      rv.frame = (rv.frame + 1) % cur.frames.length;
+      renderFrame();
+    }, stepMs);
+    renderFrame();
+  };
+
+  const selectMistake = (idx, { autoSpeak = false } = {}) => {
+    rv.idx = Math.max(0, Math.min(mistakes.length - 1, idx));
+    const m = mistakes[rv.idx];
+    const g = m.guide;
+    rv.frame = 0;
+    rv.playing = m.frames.length > 1;
+
+    $('#rvTag').textContent = `#${rv.idx + 1} · ${g.badge}`;
+    $('#rvBad').textContent = `❌ ${g.actual}`;
+    $('#rvOk').textContent = `✓ ${g.target}`;
+    $('#rvTitle').textContent = g.title;
+    $('#rvWrong').textContent = g.whatWrong;
+    $('#rvWhy').textContent = g.whyMatters;
+    $('#rvFix').innerHTML = g.howToFix.map((x) => `<li>${esc(x)}</li>`).join('');
+    $('#rvCount').textContent = `第 ${rv.idx + 1} / ${mistakes.length} 個待改善動作`;
+    $('#rvPrev').disabled = rv.idx === 0;
+    $('#rvNext').disabled = rv.idx === mistakes.length - 1;
+    $('#rvPlayBtn').textContent = rv.playing ? '⏸ 暫停' : '▶ 播放';
+    $('#rvSpeedBtn').textContent = rv.slow ? '🐢 0.5×' : '⚡ 1×';
+    $('#rvSpeedBtn').classList.toggle('on', rv.slow);
+
+    document.querySelectorAll('.rv-item').forEach((el, i) => {
+      el.classList.toggle('active', i === rv.idx);
+      if (i === rv.idx) el.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+    });
+
+    startLoop();
+    if (autoSpeak) {
+      speakReview(g.voiceScript, () => {
+        if (!rv.walkthrough) return;
+        if (rv.idx + 1 < mistakes.length) {
+          rv.walkTimer = setTimeout(() => {
+            if (rv.walkthrough) selectMistake(rv.idx + 1, { autoSpeak: true });
+          }, 900);
+        } else {
+          rv.walkthrough = false;
+          const wk = $('#rvWalkBtn');
+          if (wk) { wk.classList.remove('active'); wk.textContent = '▶ 自動逐個播放兼語音講解'; }
+          toast('🎉 AI 教練已完成全部動作覆盤！');
+        }
+      });
+    }
+  };
+
+  $('#rvPlayBtn').onclick = () => {
+    rv.playing = !rv.playing;
+    $('#rvPlayBtn').textContent = rv.playing ? '⏸ 暫停' : '▶ 播放';
+    startLoop();
+  };
+  $('#rvSpeedBtn').onclick = () => {
+    rv.slow = !rv.slow;
+    $('#rvSpeedBtn').textContent = rv.slow ? '🐢 0.5×' : '⚡ 1×';
+    $('#rvSpeedBtn').classList.toggle('on', rv.slow);
+    startLoop();
+  };
+  $('#rvKeyBtn').onclick = () => {
+    const m = mistakes[rv.idx];
+    rv.playing = false;
+    rv.frame = m.keyIdx;
+    $('#rvPlayBtn').textContent = '▶ 播放';
+    startLoop();
+  };
+  $('#rvScrub').oninput = (e) => {
+    rv.playing = false;
+    rv.frame = parseInt(e.target.value, 10) || 0;
+    $('#rvPlayBtn').textContent = '▶ 播放';
+    startLoop();
+  };
+  $('#rvSpeakBtn').onclick = () => {
+    if (rv.speaking) {
+      rv.walkthrough = false;
+      const wk = $('#rvWalkBtn');
+      if (wk) { wk.classList.remove('active'); wk.textContent = '▶ 自動逐個播放兼語音講解'; }
+      stopReviewVoice();
+    } else {
+      speakReview(mistakes[rv.idx].guide.voiceScript);
+    }
+  };
+  $('#rvWalkBtn').onclick = () => {
+    const wk = $('#rvWalkBtn');
+    if (rv.walkthrough) {
+      rv.walkthrough = false;
+      stopReviewVoice();
+      wk.classList.remove('active');
+      wk.textContent = '▶ 自動逐個播放兼語音講解';
+    } else {
+      rv.walkthrough = true;
+      wk.classList.add('active');
+      wk.textContent = '⏹ 停止自動覆盤';
+      selectMistake(rv.idx, { autoSpeak: true });
+    }
+  };
+  $('#rvPrev').onclick = () => {
+    rv.walkthrough = false;
+    stopReviewVoice();
+    $('#rvWalkBtn').classList.remove('active');
+    $('#rvWalkBtn').textContent = '▶ 自動逐個播放兼語音講解';
+    selectMistake(rv.idx - 1);
+  };
+  $('#rvNext').onclick = () => {
+    rv.walkthrough = false;
+    stopReviewVoice();
+    $('#rvWalkBtn').classList.remove('active');
+    $('#rvWalkBtn').textContent = '▶ 自動逐個播放兼語音講解';
+    selectMistake(rv.idx + 1);
+  };
+  document.querySelectorAll('.rv-item').forEach((btn, i) => {
+    btn.onclick = () => {
+      rv.walkthrough = false;
+      stopReviewVoice();
+      $('#rvWalkBtn').classList.remove('active');
+      $('#rvWalkBtn').textContent = '▶ 自動逐個播放兼語音講解';
+      selectMistake(i);
+    };
+  });
+
+  selectMistake(0);
+}
+
 function openReport() {
   if (!state.coach) return;
+  state.inReport = true;
+  stopReviewPlayer();
   const now = performance.now();
   const s = state.coach.summary(now);
   const shots = state.coach.shots;
+  const mistakes = state.capturedMistakes;
   const d = DRILLS[s.drill];
   const mins = Math.floor(s.durationSec / 60), secs = Math.round(s.durationSec % 60);
   const dt = new Date();
@@ -708,6 +1030,64 @@ function openReport() {
     ? `<h4>🎯 AI 教練建議：優先改善「${esc(top.label.replace('（擊球）', ''))}」</h4><p>${esc(ADVICE[top.key] || '')}</p>${issueRows[1] ? `<p><b>其次：</b>${esc(ADVICE[issueRows[1].key] || '')}</p>` : ''}<p class="muted">建議將呢份報告交俾駐場教練，安排針對性跟進課堂。</p>`
     : '<h4>🎉 表現優秀</h4><p>今次訓練冇明顯重複問題，可以提高難度（例如加快節拍器或者轉做截擊／反應訓練）。</p>';
 
+  const reviewHtml = mistakes.length
+    ? `
+      <div class="rv-head">
+        <div class="rp-sec">🎬 AI 教練動作覆盤與糾正講解（已記錄 ${mistakes.length} 個待改善動作）</div>
+        <button class="rv-walk" id="rvWalkBtn">▶ 自動逐個播放兼語音講解</button>
+      </div>
+      <div class="rv-box">
+        <div class="rv-main">
+          <div class="rv-player">
+            <div class="rv-screen">
+              <img id="rvImg" alt="錯誤動作重播" />
+              <span class="rv-tag" id="rvTag"></span>
+              <span class="rv-mode-tag" id="rvModeTag">慢動作 0.5× 重播</span>
+            </div>
+            <div class="rv-compare">
+              <span class="rv-pill-bad" id="rvBad"></span>
+              <span class="rv-pill-ok" id="rvOk"></span>
+            </div>
+            <div class="rv-ctrls">
+              <button class="rv-btn" id="rvPlayBtn">⏸ 暫停</button>
+              <button class="rv-btn on" id="rvSpeedBtn">🐢 0.5×</button>
+              <button class="rv-btn" id="rvKeyBtn">🎯 定格問題幀</button>
+              <input class="rv-scrub" id="rvScrub" type="range" min="0" max="0" value="0" />
+              <span class="rv-fidx mono" id="rvFidx">1 / 1</span>
+            </div>
+          </div>
+          <div class="rv-coach" id="rvCoach">
+            <div class="rv-coach-hd">
+              <div class="rv-avatar-wrap">
+                <div class="rv-avatar" aria-hidden="true">🤖</div>
+                <div>
+                  <div class="rv-sub">KLINKDOM AI 虛擬教練講解 <span class="rv-eq"><i></i><i></i><i></i><i></i></span></div>
+                  <h3 class="rv-title" id="rvTitle"></h3>
+                </div>
+              </div>
+              <button class="rv-speak" id="rvSpeakBtn">🔊 聽 AI 教練講解</button>
+            </div>
+            <div class="rv-blk bad"><b class="lbl">❌ 邊度唔正確</b><span id="rvWrong"></span></div>
+            <div class="rv-blk warn"><b class="lbl">⚠️ 實戰點解會輸分</b><span id="rvWhy"></span></div>
+            <div class="rv-blk fix"><b class="lbl">✅ AI 教練教你點樣糾正</b><ol id="rvFix"></ol></div>
+            <div class="rv-nav">
+              <button class="rv-nbtn" id="rvPrev">◀ 上一個</button>
+              <span id="rvCount"></span>
+              <button class="rv-nbtn" id="rvNext">下一個 ▶</button>
+            </div>
+          </div>
+        </div>
+        <div class="rv-strip">
+          ${mistakes.map((m, i) => `
+            <button class="rv-item ${i === 0 ? 'active' : ''}" type="button">
+              <img src="${m.snapshot}" alt="動作 ${i + 1}" />
+              <div class="ri-t">#${i + 1} ${esc(m.guide.title)}</div>
+              <div class="ri-s">${esc(m.guide.badge)}</div>
+            </button>`).join('')}
+        </div>
+      </div>`
+    : `<div class="rp-sec">🎬 AI 教練動作覆盤</div><div class="rv-perfect">🎉 今節訓練未記錄到明顯錯誤動作或走樣姿勢！做得非常好，可以嘗試提高難度或轉練 Dink／截擊。</div>`;
+
   const goodThumbs = shots.filter((x) => x.ok && x.thumb).slice(-3);
   const badThumbs = shots.filter((x) => !x.ok && x.thumb).slice(-3);
   const thumbs = [...goodThumbs, ...badThumbs];
@@ -723,6 +1103,7 @@ function openReport() {
     </div>
     <div class="rp-body">
       <div class="rp-kpis">${kpis.map(([v, l]) => `<div class="rp-kpi"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('')}</div>
+      ${reviewHtml}
       <div class="rp-grid">
         <div>
           <div class="rp-sec">姿勢合格率走勢（每秒）</div>
@@ -733,9 +1114,9 @@ function openReport() {
           <div class="rp-card">${issueRows.length ? `<ul class="bars">${issueRows.map((r) => `<li><div class="bl"><span>${esc(r.label)}</span><b>${Math.round(r.pct)}%</b></div><div class="bt"><i style="width:${Math.min(100, r.pct)}%"></i></div></li>`).join('')}</ul>` : '<p class="empty">未偵測到重複問題 👍</p>'}</div>
         </div>
       </div>
-      <div class="rp-sec">AI 教練建議</div>
+      <div class="rp-sec">整體訓練總結</div>
       <div class="advice">${adviceHtml}</div>
-      ${thumbs.length ? `<div class="rp-sec">重點動作截圖</div><div class="thumbs">${thumbs.map((x) => `<div class="thumb ${x.ok ? 'ok' : 'bad'}"><img src="${x.thumb}" alt="第 ${x.idx} 拍"/><span>#${x.idx} ${x.ok ? '✓ 好球' : `✗ ${esc(x.checks.find((c) => !c.ok)?.label || '')}`}</span></div>`).join('')}</div>` : ''}
+      ${thumbs.length ? `<div class="rp-sec">擊球瞬間紀錄</div><div class="thumbs">${thumbs.map((x) => `<div class="thumb ${x.ok ? 'ok' : 'bad'}"><img src="${x.thumb}" alt="第 ${x.idx} 拍"/><span>#${x.idx} ${x.ok ? '✓ 好球' : `✗ ${esc(x.checks.find((c) => !c.ok)?.label || '')}`}</span></div>`).join('')}</div>` : ''}
       ${s.machine.log.length && (s.drill === 'dink' || s.drill === 'volley') ? `<div class="rp-sec">智能發球機閉環紀錄</div><ol class="rp-mlog">${[...s.machine.log].reverse().map((m) => `<li>${esc(m.msg)}</li>`).join('')}</ol>` : ''}
     </div>
     <div class="rp-actions">
@@ -746,12 +1127,18 @@ function openReport() {
     </div>`;
   $('#reportModal').classList.remove('hidden');
   drawChart($('#rpChart'), s.timeline);
+  initReviewPlayer(mistakes);
 
-  $('#rpClose').onclick = () => $('#reportModal').classList.add('hidden');
-  $('#rpRestart').onclick = () => { $('#reportModal').classList.add('hidden'); newSession(); };
+  $('#rpClose').onclick = closeReport;
+  $('#rpRestart').onclick = () => { closeReport(); newSession(); };
   $('#rpPrint').onclick = () => window.print();
   $('#rpJson').onclick = () => {
-    const data = { ...s, generatedAt: dt.toISOString(), shots: shots.map(({ thumb, ...rest }) => rest) };
+    const data = {
+      ...s,
+      generatedAt: dt.toISOString(),
+      shots: shots.map(({ thumb, ...rest }) => rest),
+      mistakes: mistakes.map(({ frames, snapshot, ...rest }) => rest),
+    };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -832,7 +1219,8 @@ document.addEventListener('visibilitychange', () => {
 });
 $('#fileInput').addEventListener('change', (e) => { const f = e.target.files?.[0]; if (f) startFile(f); e.target.value = ''; });
 $('#btnReport').addEventListener('click', openReport);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#reportModal').classList.add('hidden'); });
+$('#reportModal').addEventListener('click', (e) => { if (e.target === $('#reportModal')) closeReport(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeReport(); });
 
 // 初始化
 updateDrillUi();

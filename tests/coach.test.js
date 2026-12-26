@@ -1,6 +1,6 @@
 // 用合成骨架數據測試 coach.js 嘅判定邏輯（node tests/coach.test.js）
 import assert from 'node:assert/strict';
-import { Coach, computeFeatures } from '../coach.js';
+import { Coach, computeFeatures, buildMistakeGuide } from '../coach.js';
 
 function pose({ bent = true, stanceW = 0.5, wrist = { x: -0.15, y: -0.2, z: -0.3 }, vis = 0.99 } = {}) {
   const W = Array.from({ length: 33 }, () => ({ x: 0, y: -0.6, z: 0 }));
@@ -169,6 +169,34 @@ test('summary：有時間軸同統計', () => {
   assert.ok(s.timeline.length >= 5);
   assert.ok(s.postureRate > 40 && s.postureRate < 60, `rate=${s.postureRate}`);
   assert.ok(s.issueFrameCounts.knee > 0);
+});
+
+test('mistake：持續錯誤姿勢自動記錄，並生成 AI 糾正講解與冷卻保護', () => {
+  const c = new Coach({ drill: 'ready' });
+  const { events } = run(c, hold(FPS * 4, { bent: false }));
+  const ms = events.filter((e) => e.type === 'mistake').map((e) => e.mistake);
+  assert.equal(ms.length, 1, `expected 1 posture mistake in 4s (8s cooldown), got ${ms.length}`);
+  assert.equal(ms[0].kind, 'posture');
+  assert.equal(ms[0].key, 'knee');
+  const g = buildMistakeGuide(ms[0]);
+  assert.ok(g.title.includes('重心過高'));
+  assert.ok(g.whatWrong.includes('170°'));
+  assert.ok(g.howToFix.length >= 2);
+  assert.ok(g.voiceScript.length > 20);
+});
+
+test('mistake：大揮拍擊球自動記錄，生成 Dink 專屬講解', () => {
+  const c = new Coach({ drill: 'dink' });
+  const { events } = run(c, swingFrames({ rest: REST, back: { x: -0.5, y: -0.3, z: 0.3 }, fwd: { x: 0.2, y: 0.0, z: -0.6 } }));
+  const ms = events.filter((e) => e.type === 'mistake').map((e) => e.mistake);
+  assert.equal(ms.length, 1);
+  assert.equal(ms[0].kind, 'shot');
+  assert.equal(ms[0].key, 'range');
+  const g = buildMistakeGuide(ms[0]);
+  assert.ok(g.title.includes('Dink'));
+  assert.ok(g.badge.includes('第 1 拍'));
+  assert.ok(g.howToFix.length >= 2);
+  assert.ok(g.voiceScript.includes('Dink'));
 });
 
 console.log(`\n${passed} tests passed`);

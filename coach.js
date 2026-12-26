@@ -81,6 +81,198 @@ export const ADVICE = {
   side: '反應訓練重點係「先判斷、後出手」：保持準備姿勢，聽到提示先轉肩出拍。',
 };
 
+export function fmtTime(sec) {
+  const s = Math.max(0, Math.round(sec || 0));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function buildMistakeGuide(m) {
+  const d = m.drill || 'ready';
+  const met = m.metrics || {};
+  const kneeTh = TH.knee[d] || 155;
+  const rangeTh = d === 'volley' ? TH.volleyRange : TH.dinkRange;
+  const when = m.kind === 'shot' ? `第 ${m.shotIdx} 拍（${fmtTime(m.tSec)}）` : `喺 ${fmtTime(m.tSec)} 嗰段姿勢`;
+  const sideName = (s) => (s === 'forehand' ? '正手' : s === 'backhand' ? '反手' : '中路');
+
+  const specs = {
+    knee: () => {
+      const deg = Math.round(met.knee || 0);
+      return {
+        title: '重心過高（膝頭企得太直）',
+        actual: `當時屈膝 ${deg}°`,
+        target: `目標 ≤ ${kneeTh}°`,
+        whatWrong: `${when}你嘅膝頭角度去到 ${deg}°，雙腳差唔多企直咗，令身體重心偏高。`,
+        whyMatters: '重心高會拖慢左右啟動速度，而且網前接低波時會被迫彎腰「撈波」，好易將波打浮高俾對手扣殺。',
+        howToFix: [
+          '雙腳打開比肩膊略闊，膝頭主動微曲到約 135°–150°。',
+          '想像臀部向後輕輕坐落一張高櫈，重心放喺前腳掌。',
+          '接低波時用「雙腳再蹲低」去迎球，而唔係企直彎腰。',
+        ],
+        voiceScript: `睇返${when}，你嘅膝頭去到${deg}度，企得太直啦。匹克球網前重心一定要低，試下想像臀部輕輕坐落高櫈，將膝頭微曲到約140度，重心放前腳掌，咁樣移動同控制 Dink 都會穩陣好多。`,
+      };
+    },
+    stance: () => {
+      const st = (met.stance || 0).toFixed(2);
+      return {
+        title: '站位太窄（底盤唔夠穩）',
+        actual: `當時站寬 ${st}× 肩寬`,
+        target: `目標 ≥ ${TH.stance}× 肩寬`,
+        whatWrong: `${when}你雙腳距離只有肩寬嘅 ${st} 倍，雙腳企得太埋。`,
+        whyMatters: '站位太窄令下盤唔穩，橫向移動慢半拍，救邊線球時身體容易失平衡。',
+        howToFix: [
+          '雙腳再打開多半個至一個腳掌位，闊度約肩寬嘅 1.2 至 1.4 倍。',
+          '腳尖微微向前或輕微外八，膝頭對準腳尖方向。',
+          '保持重心喺雙腳中間，隨時可以向左右蹬出第一步。',
+        ],
+        voiceScript: `呢段${when}見到你雙腳企得太埋，只係肩寬嘅${st}倍。試下將雙腳打開到比肩膊闊少少，大概1.2倍肩寬，下盤企穩咗，左右移步就會快好多。`,
+      };
+    },
+    lean: () => {
+      const ln = Math.round(met.lean || 0);
+      return {
+        title: '上身過度前傾（彎腰唔係屈膝）',
+        actual: `上身前傾 ${ln}°`,
+        target: `目標 ≤ ${TH.lean}°`,
+        whatWrong: `${when}你上身向前彎到 ${ln}°，超過咗建議嘅 ${TH.lean}° 上限。`,
+        whyMatters: '過度彎腰會令重心向前仆，除咗容易觸網或踩入非截擊區（Kitchen），亦會影響視線同反應。',
+        howToFix: [
+          '挺直胸口同背部，保持上身只係輕微前傾（約 15°–30°）。',
+          '想放低擊球點，應該靠「屈膝蹲低」而唔係彎低腰背。',
+          '眼睛平視前方，確保睇清對手拍面動作。',
+        ],
+        voiceScript: `睇下${when}，你上身彎得太低，前傾去到${ln}度。記住放低重心係靠屈膝而唔係彎腰，試下挺直少少背部、收緊核心，用對腳蹲低去迎球，個人就唔會向前仆。`,
+      };
+    },
+    paddleLow: () => ({
+      title: '拍頭準備太低',
+      actual: '拍頭垂低喺腰以下',
+      target: '目標：舉高放胸前',
+      whatWrong: `${when}你持拍手垂低咗落腰以下位置，未有擺好網前準備架勢。`,
+      whyMatters: '網前球速快、反應時間短，拍頭太低的話，對手一加速平抽就會趕唔切舉拍防守。',
+      howToFix: [
+        '將球拍舉起放喺胸口前方，拍頭微微向上約 10 點至 11 點鐘方向。',
+        '手肘微微離身放喺身體前面，唔好貼實肋骨。',
+        '另一隻手可輕扶拍喉或保持喺身前協助平衡。',
+      ],
+      voiceScript: `${when}你個拍頭垂得太低啦。喺網前無論準備定防守，球拍都要舉起放喺胸前，手肘微微放喺身前，咁樣對手一快抽過嚟你先趕得切一推擋返過去。`,
+    }),
+    paddleBack: () => {
+      const cm = Math.round((met.wristFront || 0) * 100);
+      return {
+        title: '球拍收得太後',
+        actual: `身前距離 ${cm} cm`,
+        target: '目標：雙手放身體前面',
+        whatWrong: `${when}你持拍手收埋喺身體側面甚至身後（身前距離只得 ${cm} 厘米）。`,
+        whyMatters: '球拍收喺身後會迫使你遲咗擊球，揮拍路徑變長，好難控制落點同方向。',
+        howToFix: [
+          '將雙手伸出少少，放喺胸前大約一隻前臂嘅距離。',
+          '眼睛餘光要隨時睇到自己塊拍面喺前面。',
+          '保持放鬆唔好聳肩，隨時可以短促前推。',
+        ],
+        voiceScript: `${when}你將球拍收得太貼身後啦。記住球拍一定要擺喺身體前面，大約喺胸前伸出少少嘅位置，令眼尾都睇到塊拍，咁先可以早啲喺身前迎擊來球。`,
+      };
+    },
+    range: () => {
+      const rg = (met.range || 0).toFixed(2);
+      const isVolley = d === 'volley';
+      return {
+        title: isVolley ? '截擊揮拍過大（後拉太多）' : 'Dink 揮拍幅度過大',
+        actual: `揮拍幅度 ${rg}× 肩寬`,
+        target: `目標 ≤ ${rangeTh}× 肩寬`,
+        whatWrong: `${when}你嘅揮拍幅度去到 ${rg} 倍肩寬（超過 ${rangeTh} 倍標準），動作太大。`,
+        whyMatters: isVolley
+          ? '網前截擊如果拉大拍，除咗趕唔切接快球，仲好易將波打飛出界。'
+          : 'Dink 講求細膩控球，大幅度揮拍好難控制過網高度，極易打高變「大砲球」俾人殺。',
+        howToFix: isVolley
+          ? [
+            '取消拉拍動作！球拍放喺胸前，見球直接向前「推擋」約 20–30 厘米。',
+            '固定手腕角度，靠肩膊微推同借對手球速反彈過去。',
+            '擊球後即刻煞停收拍，準備下一板快球。',
+          ]
+          : [
+            '固定手腕唔好亂翻，用肩膊做鐘擺式輕推，後拉幅度唔超過一個拍面。',
+            '跟隨揮拍（Follow-through）輕輕向上托起，送到過網就停。',
+            '想像係「輕輕放個波過網」而唔係用力打過去。',
+          ],
+        voiceScript: isVolley
+          ? `睇返${when}，你呢一板截擊拉拍拉得太大啦，揮拍去到${rg}倍肩寬。網前截擊唔好向後拉拍，直接由胸前短促向前推擋，擊完即停，咁樣既快又準。`
+          : `睇返${when}，你呢板 Dink 揮拍幅度太大啦，去到${rg}倍肩寬。Dink 講求細動作，試下固定手腕，用肩膊好似鐘擺咁輕輕向上托過網，動作收細一半就會穩好多。`,
+      };
+    },
+    front: () => {
+      const cm = Math.round((met.front || 0) * 100);
+      return {
+        title: '擊球點偏後（太遲出拍）',
+        actual: `擊球點身前 ${cm} cm`,
+        target: `目標 ≥ ${Math.round(TH.front * 100)} cm`,
+        whatWrong: `${when}你等到個波去到身體側面甚至身後先擊球（身前距離得 ${cm} 厘米）。`,
+        whyMatters: '擊球點偏後會令拍面角度被迫打開，個波容易打高、打偏或者冇力控制落點。',
+        howToFix: [
+          '提早少少預判來球彈跳，雙手主動放喺身體前面迎球。',
+          '確保擊球一刻，持拍手喺前腳膝頭前方，眼睛望住球撞上拍面。',
+          '如果來球太深，寧願退半步留出空間，都唔好企死喺度身後撈波。',
+        ],
+        voiceScript: `留意${when}，你嘅擊球點偏後咗，差唔多去到身側先打。下次記得早少少預備，喺身體前面至少十厘米嘅位置迎擊個波，如果波太深就退半步，咁樣拍面角度先控制得好。`,
+      };
+    },
+    low: () => ({
+      title: 'Dink 擊球點太高',
+      actual: '擊球位置偏高（腰以上）',
+      target: '目標：膝頭至腰之間輕送',
+      whatWrong: `${when}你喺比較高嘅位置擊打 Dink 球，手腕位置高過標準低球區。`,
+      whyMatters: '太高位置做 Dink 好難造出柔和嘅過網下墜弧線，球容易飛過長俾對手直接截擊。',
+      howToFix: [
+        '先屈膝放低身體重心，等球落到膝頭至腰之間先出手。',
+        '拍面保持微微打開，由下而上柔和托出低弧度短球。',
+        '落點瞄準對手非截擊區（Kitchen）內，逼對手向上撈球。',
+      ],
+      voiceScript: `${when}你呢板 Dink 嘅擊球點偏高咗少少。打 Dink 嗰陣試下先屈膝蹲低，等個波落到膝頭至腰之間，由下而上輕輕托過網，弧線低啲就唔會俾對手扣殺。`,
+    }),
+    readyHigh: () => ({
+      title: '截擊前預備拍頭太低',
+      actual: '出拍前球拍低於胸口',
+      target: '目標：截擊前拍頭放胸前',
+      whatWrong: `${when}你出手截擊之前，拍頭垂低咗，要臨時由下向上抽起先接到波。`,
+      whyMatters: '網前截擊如果由低位舉拍，時間會慢半拍，而且由下向上抽好易將波打飛。',
+      howToFix: [
+        '打完上一球之後，第一時間將拍頭回位到胸口高度。',
+        '手肘微曲放喺身前，保持拍面正向對準來球方向。',
+        '見波過嚟直接喺胸前向前短推，唔好先沉手再揮。',
+      ],
+      voiceScript: `睇返${when}，你截擊之前塊拍垂得太低啦，要臨時抽上嚟打。記住打完每一球都要即刻將拍頭回位到胸前，見波就平推過去，反應會快好多。`,
+    }),
+    side: () => {
+      const want = sideName(m.metrics?.want);
+      const got = sideName(m.metrics?.side);
+      return {
+        title: `反應方向出錯（提示${want}，出咗${got}）`,
+        actual: `出拍：${got}`,
+        target: `提示目標：${want}`,
+        whatWrong: `${when}系統提示要打「${want}」，但你向「${got}」方向出咗拍。`,
+        whyMatters: '實戰中喺網前鬥快，搶拍估錯邊會令身體重心鎖死，完全救唔到反方向來球。',
+        howToFix: [
+          '保持拍頭喺胸口正中，唔好提早傾向任何一邊。',
+          '「先睇清／聽清提示、再轉肩引拍」，寧願慢 50 毫秒都唔好估錯邊。',
+          '正手向持拍手同側打開，反手將拍面橫向移到胸前對側擋擊。',
+        ],
+        voiceScript: `${when}提示係打${want}，但你出咗${got}。練習嗰陣記得將球拍擺喺胸口正中，聽清楚提示先轉肩出拍，唔好急住估邊，準確度先係第一步。`,
+      };
+    },
+  };
+
+  const fn = specs[m.key];
+  const g = fn ? fn() : {
+    title: ISSUES[m.key]?.label || CHECKS[m.key]?.bad || '待改善動作',
+    actual: '未達標準',
+    target: '標準姿勢',
+    whatWrong: `${when}系統偵測到動作未達標準。`,
+    whyMatters: '保持穩定基本動作有助提升擊球一致性同減低失誤。',
+    howToFix: [ADVICE[m.key] || '請依照畫面提示微調站位與揮拍幅度。'],
+    voiceScript: `${when}動作有少少走樣，${ADVICE[m.key] || '試下放慢節奏做好標準姿勢。'}`,
+  };
+  return { ...g, badge: m.kind === 'shot' ? `第 ${m.shotIdx} 拍 · ${fmtTime(m.tSec)}` : `姿勢 · ${fmtTime(m.tSec)}` };
+}
+
 const MACHINE_FOCUS = {
   knee: '維持低球 · 練屈膝',
   range: '慢速定點 · 練細動作',
@@ -156,6 +348,7 @@ export class Coach {
     this.shots = []; this.streak = 0; this.bestStreak = 0;
     this.failRun = { key: null, n: 0 }; this.goodRun = 0;
     this.issueSince = {}; this.issueFrameCounts = {}; this.shotIssueCounts = {};
+    this.lastCapturedIssueAt = {}; this.mistakes = []; this.mistakeSeq = 0;
     this.timeline = []; this.bucket = { start: null, good: 0, total: 0 };
     this.machine = {
       speed: 100,
@@ -211,6 +404,25 @@ export class Coach {
       this.poseFrames++;
       if (good) this.goodFrames++;
       for (const k of active) this.issueFrameCounts[k] = (this.issueFrameCounts[k] || 0) + 1;
+      // 持續錯誤姿勢（≥ 1.0 秒）自動記錄（cup低），每類問題每 8 秒最多記錄一次
+      if (!this.swing && active.length) {
+        const k = active[0];
+        if (k !== 'visibility' && (t - this.issueSince[k] >= 1000) && (t - (this.lastCapturedIssueAt[k] ?? -1e9) >= 8000)) {
+          this.lastCapturedIssueAt[k] = t;
+          const mistake = {
+            id: ++this.mistakeSeq,
+            kind: 'posture',
+            key: k,
+            drill: this.drill,
+            tSec: (t - this.t0) / 1000,
+            atMs: t,
+            metrics: { knee: f.knee, stance: f.stance, lean: f.lean, wristH: f.wristH, wristFront: f.wristFront, cog: f.cog },
+            checks: active.map((ak) => ({ key: ak, ok: false, label: ISSUES[ak].label })),
+          };
+          this.mistakes.push(mistake);
+          events.push({ type: 'mistake', mistake });
+        }
+      }
     }
     this._bucket(t, good, valid);
 
@@ -375,6 +587,22 @@ export class Coach {
     if (ok) { this.streak++; this.bestStreak = Math.max(this.bestStreak, this.streak); } else this.streak = 0;
 
     events.push({ type: 'shot', shot });
+    if (!ok) {
+      const primary = checks.find((c) => !c.ok).key;
+      const mistake = {
+        id: ++this.mistakeSeq,
+        kind: 'shot',
+        key: primary,
+        drill: this.drill,
+        tSec: shot.t,
+        atMs: sw.peakT,
+        shotIdx: shot.idx,
+        metrics: { knee: F.knee, range, front: F.wristFront, wristH: F.wristH, preWristH, speed: sw.peakSpeed, side, want, rt },
+        checks,
+      };
+      this.mistakes.push(mistake);
+      events.push({ type: 'mistake', mistake });
+    }
     if (d === 'reaction') events.push({ type: 'reaction', rt, correct: side === want, side, want });
     if (d === 'dink' || d === 'volley') this._adaptMachine(shot, events);
   }
@@ -452,6 +680,7 @@ export class Coach {
       rhythm: this.rhythm,
       issueFrameCounts: { ...this.issueFrameCounts },
       shotIssueCounts: { ...this.shotIssueCounts },
+      mistakeCount: this.mistakes.length,
       timeline: [...this.timeline],
       machine: { ...this.machine, log: [...this.machine.log] },
     };
